@@ -81,13 +81,27 @@ if (!$published_c['ok']) {
     exit;
 }
 
-// Authentication is mutual: the other end proves who it is before we touch the
-// ciphertext with our private key (§7.3). Trust on first use, same caveat as
-// the other side.
-$pinned = IDENTITY_DIR . '/app.pinned';
+// La autenticación es mutua: el otro extremo acredita quién es antes de que
+// toquemos el ciphertext con nuestra clave privada (§7.3).
+//
+// El fijado es por nodo, no por rol. Antes vivía en un único `app.pinned`, de
+// modo que el primer cliente que completara un handshake ocupaba el sitio y
+// cualquier otro nodo ligero legítimo se llevaba un rechazo. Indexando por
+// `node_id` caben todos los que hagan falta.
+//
+// Conviene ser honesto con lo que esto comprueba ahora: como el `node_id` se
+// deriva de la propia clave pública, una clave distinta es otro `node_id` y
+// entra por su cuenta. Lo que queda aquí es detectar que el fichero de un nodo
+// ya conocido haya sido sustituido, que es manipulación local y no
+// suplantación desde la red. Lo que impide que entre cualquiera no es esto,
+// sino la exigencia de que la identidad conste publicada en el log, unas
+// líneas más arriba. La autorización propiamente dicha necesita la CA de
+// nodos, que esta PoC todavía no tiene (punto 8 de conformidad, §17).
+$clientNodeId = nodeId($identity_c);
+$pinnedKey = pinnedIdentity($clientNodeId);
 
-if (is_file($pinned)) {
-    $known = base64_decode(trim(file_get_contents($pinned)), true);
+if ($pinnedKey !== null) {
+    $known = $pinnedKey;
 
     if (!hash_equals($known, $identity_c)) {
         // Rechazar a un nodo es un acto con efectos sobre él, y la §12.2 no
@@ -101,8 +115,8 @@ if (is_file($pinned)) {
             $act = authorityAct(
                 'rechazo_de_identidad',
                 nodeId($identity_c),
-                'La identidad ofrecida no coincide con la que este nodo tenía fijada para ese par '
-                    . '(trust on first use, §5.3).',
+                'La identidad ofrecida no coincide con la que este nodo tenía fijada para ese '
+                    . 'node_id, así que el registro local de ese nodo no es de fiar (§5.3).',
                 [
                     'pinned_fingerprint:' . identityFingerprint($known),
                     'offered_fingerprint:' . identityFingerprint($identity_c),
@@ -123,7 +137,8 @@ if (is_file($pinned)) {
 
         http_response_code(409);
         response(json_encode([
-            'error' => 'The client identity changed since it was pinned. Refusing the exchange.',
+            'error' => 'La identidad fijada para ese node_id no coincide con la ofrecida. '
+                . 'Se rechaza el intercambio.',
             'pinned_fingerprint' => identityFingerprint($known),
             'offered_fingerprint' => identityFingerprint($identity_c),
             // Quien reciba este rechazo puede comprobarlo y, sobre todo,
@@ -150,8 +165,10 @@ if (!verifyTranscript($identity_c, $th2, $signature_c)) {
     exit;
 }
 
-if (!is_file($pinned)) {
-    @file_put_contents($pinned, base64_encode($identity_c));
+if ($pinnedKey === null) {
+    // Primera vez que se ve a este nodo: queda anotado para poder detectar
+    // después que su fichero haya cambiado.
+    pinIdentity($clientNodeId, $identity_c);
 }
 
 try {
@@ -195,7 +212,7 @@ try {
         'client_identity_fingerprint' => identityFingerprint($identity_c),
         'identity_fingerprint' => $fingerprint_s,
         'client_signature_verified' => true,
-        'client_node_id' => nodeId($identity_c),
+        'client_node_id' => $clientNodeId,
         'client_identity_in_log' => $published_c['detail'],
     ]));
 } catch (Exception $e) {

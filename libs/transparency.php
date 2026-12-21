@@ -841,16 +841,40 @@ function findPublishedIdentity($publicKeyRaw)
 function publishIdentity($side)
 {
     $identity = loadOrCreateIdentity($side);
-    $leaf = findPublishedIdentity($identity['public']);
+
+    return publishIdentityKey($identity['public'], (string) $side);
+}
+
+/**
+ * Publica una clave pública cualquiera si no constaba, y devuelve su prueba de
+ * inclusión recién hecha.
+ *
+ * Separado de publishIdentity() porque un nodo ligero externo no tiene identidad
+ * en este host: su clave privada es suya y no pasa por aquí. Lo único que el
+ * log necesita es la mitad pública, y lo que la ata al nodo es que el `node_id`
+ * se deriva de ella.
+ *
+ * Es idempotente: si la clave ya constaba, devuelve la hoja que había con una
+ * prueba al día, sin añadir una segunda entrada. Así un nodo puede volver a
+ * pedir su prueba cuando el árbol ha crecido, que es lo normal.
+ *
+ * @param string $publicKeyRaw Clave pública ML-DSA cruda
+ * @param string $role Rol declarado por quien la publica
+ *
+ * @return array{leaf: array, inclusion: array}
+ */
+function publishIdentityKey($publicKeyRaw, $role)
+{
+    $leaf = findPublishedIdentity($publicKeyRaw);
 
     if ($leaf === null) {
         $published = logAppend('identity', [
-            'fingerprint' => identityFingerprint($identity['public']),
-            'node_id' => nodeId($identity['public']),
-            'public_key' => b64uEncode($identity['public']),
-            'role' => (string) $side,
+            'fingerprint' => identityFingerprint($publicKeyRaw),
+            'node_id' => nodeId($publicKeyRaw),
+            'public_key' => b64uEncode($publicKeyRaw),
+            'role' => (string) $role,
             'sig_alg' => SIG_ALG,
-        ], nodeId($identity['public']));
+        ], nodeId($publicKeyRaw));
 
         return ['leaf' => $published['leaf'], 'inclusion' => $published['inclusion']];
     }

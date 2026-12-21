@@ -291,6 +291,46 @@ Son de un rol aparte, con su propia identidad, y sus respuestas son públicas
 | `GET /log/consistency?from_size=` | Prueba de que el árbol de ese tamaño es prefijo del actual (logarítmica, RFC 6962). |
 | `GET /log/acts?node_id=` | Actos de autoridad contra un nodo, con prueba de inclusión o de **no** inclusión. |
 | `POST /log/gossip` | Recibe un checkpoint visto en otro sitio y dice si encaja con la vista de ahora. |
+| `POST /log/register` | Da de alta la identidad de un nodo externo y devuelve su prueba de publicación. |
+
+### 14. Alta de un nodo ligero externo
+
+El handshake exige que la identidad del par conste publicada en el log (§12.1),
+y hasta ahora solo podían constar las tres identidades de este host, porque se
+publicaban a partir de una clave privada local. Un nodo ligero que corre en otra
+máquina no tiene identidad aquí —su clave privada es suya y no debe pasar por
+este servidor— así que necesita una vía para publicar solo la mitad pública:
+
+```bash
+curl -s -X POST http://localhost:8080/log/register \
+  -H 'Content-Type: application/json' \
+  -d '{"public_key": "<base64 de la clave ML-DSA-65>",
+       "role": "light",
+       "signature": "<base64 de la firma de posesión>"}'
+```
+
+La firma cubre el `node_id` bajo la etiqueta de dominio
+`QSLP1-demo node-registration`, y es lo que distingue publicar la identidad
+propia de publicar la de otro: sin ella, un log que es append-only y no se puede
+limpiar quedaría abierto a que cualquiera lo llenase de claves que no controla.
+
+La respuesta trae `leaf` e `inclusion`, que es exactamente lo que el nodo tiene
+que enviar como `identity_log` al cerrar el handshake. Pedir el alta otra vez no
+añade una segunda entrada: devuelve la que había con una prueba al día, que es
+lo que hace falta cuando el árbol ha crecido.
+
+**Esto no es autorización.** Cualquiera con un par de claves puede darse de
+alta, porque esta PoC todavía no tiene CA de nodos (punto 8 de conformidad,
+§17). Lo que da es constancia pública de quién entró, que es lo que el protocolo
+exige en este punto. El rol admitido es solo `light`: los demás tienen su
+identidad en este host, y abrir el alta a `srv` o `log` dejaría que un tercero
+se anunciase como autoridad.
+
+Para comprobar que varios nodos externos entran a la vez:
+
+```bash
+docker compose exec -T php php scripts/prueba-nodos-externos.php
+```
 
 ## No repudio y evidencia
 
