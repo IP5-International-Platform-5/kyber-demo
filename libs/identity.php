@@ -197,3 +197,115 @@ function verifyDomain($publicKey, $domain, $message, $signature)
 {
     return verifyTranscript($publicKey, hash('sha3-256', $domain . $message, true), $signature);
 }
+
+/**
+ * Directorio donde se fijan las identidades de los pares ya conocidos.
+ *
+ * Un fichero por nodo, no uno por rol. El demostrador nació hablando con un
+ * único cliente, y mientras el fijado vivió en `app.pinned` el segundo nodo
+ * ligero que llegara se llevaba un rechazo aunque fuera legítimo: la identidad
+ * «había cambiado» porque solo cabía una. Para admitir varios nodos el índice
+ * tiene que ser el `node_id`, que se deriva de la propia clave pública y por
+ * tanto no se puede reclamar sin tenerla (§5.3).
+ *
+ * @return string
+ */
+function pinnedDir()
+{
+    return IDENTITY_DIR . '/pinned';
+}
+
+/**
+ * ¿Tiene esta cadena la forma de un `node_id`?
+ *
+ * Se comprueba antes de construir ninguna ruta con ella. Aquí el `node_id`
+ * siempre se deriva de la clave pública ofrecida, así que no debería llegar
+ * nunca desde la red, pero un identificador que acaba formando parte de un
+ * nombre de fichero se valida igual: es lo que separa un fallo de un `../`.
+ *
+ * @param string $nodeId
+ *
+ * @return bool
+ */
+function isNodeId($nodeId)
+{
+    // base32 sin relleno sobre el alfabeto RFC 4648 en mayúsculas, que es lo
+    // que produce nodeId() en canonical.php.
+    return is_string($nodeId) && preg_match('/^ip5:[A-Z2-7]{26}$/', $nodeId) === 1;
+}
+
+/**
+ * Ruta del fichero donde se fija la identidad de un nodo.
+ *
+ * @param string $nodeId
+ *
+ * @return string
+ */
+function pinnedPath($nodeId)
+{
+    if (!isNodeId($nodeId)) {
+        throw new InvalidArgumentException('No tiene forma de node_id: ' . $nodeId);
+    }
+
+    // Los dos puntos de "ip5:" no valen en todos los sistemas de ficheros, y el
+    // prefijo no distingue nada: todos los nodos de esta red lo llevan.
+    return pinnedDir() . '/' . substr($nodeId, 4) . '.pub';
+}
+
+/**
+ * La identidad que este nodo tiene fijada para un par, si ya lo conoce.
+ *
+ * @param string $nodeId
+ *
+ * @return string|null Clave pública cruda, o null si es la primera vez
+ */
+function pinnedIdentity($nodeId)
+{
+    $path = pinnedPath($nodeId);
+
+    if (!is_file($path)) {
+        return null;
+    }
+
+    $raw = base64_decode(trim((string) file_get_contents($path)), true);
+
+    return $raw === false ? null : $raw;
+}
+
+/**
+ * Fija la identidad de un par la primera vez que se la ve.
+ *
+ * @param string $nodeId
+ * @param string $publicKey Clave pública ML-DSA cruda
+ *
+ * @return bool Si quedó escrita
+ */
+function pinIdentity($nodeId, $publicKey)
+{
+    $path = pinnedPath($nodeId);
+    $dir = pinnedDir();
+
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        throw new RuntimeException('No se puede crear el directorio de identidades fijadas: ' . $dir);
+    }
+
+    // Solo la mitad pública, así que 0644: lo que importa es que no se pueda
+    // sustituir, no que no se pueda leer.
+    return @file_put_contents($path, base64_encode($publicKey), LOCK_EX) !== false;
+}
+
+/**
+ * Cuántos nodos tiene fijados este nodo. Para diagnóstico y para las pruebas.
+ *
+ * @return int
+ */
+function pinnedCount()
+{
+    $dir = pinnedDir();
+
+    if (!is_dir($dir)) {
+        return 0;
+    }
+
+    return count(glob($dir . '/*.pub') ?: []);
+}
